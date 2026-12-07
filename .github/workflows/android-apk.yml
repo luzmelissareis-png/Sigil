@@ -69,22 +69,41 @@ jobs:
       - name: Android SDK e NDK (versões fixas, SDK isolado)
         shell: bash
         run: |
-          set -eu
+          set -u
+          set +o pipefail # o 'yes' termina por SIGPIPE; só o status do sdkmanager importa
+          annotate() {
+            # $1 = título; $2 = arquivo de log. Mostra o motivo da falha na aba de anotações do run.
+            tr '\r' '\n' < "$2" > "$2.txt"
+            {
+              grep -n -E 'error:|Error:|FAILED|What went wrong|Could not|not found|Exception|denied' "$2.txt" | head -n 12
+              echo '-----'
+              tail -n 25 "$2.txt"
+            } | cut -c1-260 | sed 's/%/%25/g' | awk -v t="$1" 'BEGIN { printf "::error title=%s::", t } { printf "%s%%0A", $0 } END { print "" }'
+          }
           SDK="$RUNNER_TEMP/android-sdk"
+          LOG="$RUNNER_TEMP/sdk.log"
           mkdir -p "$SDK"
           SDKM="$(command -v sdkmanager || true)"
           if [ -z "$SDKM" ]; then
             SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           fi
-          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          echo "sdkmanager: $SDKM" | tee "$LOG"
+          java -version 2>&1 | head -n 1 | tee -a "$LOG"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses >> "$LOG" 2>&1 || true
+          RC=0
           yes | "$SDKM" --sdk_root="$SDK" \
             "platform-tools" \
             "platforms;android-$SIGIL_SDK_PLATFORM" \
             "build-tools;$SIGIL_BUILD_TOOLS" \
-            "ndk;$SIGIL_NDK_VERSION"
-          test -d "$SDK/platforms/android-$SIGIL_SDK_PLATFORM"
-          test -d "$SDK/build-tools/$SIGIL_BUILD_TOOLS"
-          test -d "$SDK/ndk/$SIGIL_NDK_VERSION"
+            "ndk;$SIGIL_NDK_VERSION" >> "$LOG" 2>&1 || RC=$?
+          tail -n 15 "$LOG"
+          if [ "$RC" -ne 0 ] \
+            || [ ! -d "$SDK/platforms/android-$SIGIL_SDK_PLATFORM" ] \
+            || [ ! -d "$SDK/build-tools/$SIGIL_BUILD_TOOLS" ] \
+            || [ ! -d "$SDK/ndk/$SIGIL_NDK_VERSION" ]; then
+            annotate "Falha ao instalar Android SDK/NDK (rc=$RC)" "$LOG"
+            exit 1
+          fi
           {
             echo "ANDROID_SDK_ROOT=$SDK"
             echo "ANDROID_HOME=$SDK"
@@ -106,7 +125,17 @@ jobs:
         env:
           QT_ANDROID_DIR: ${{ steps.qt.outputs.qt-root-dir }}
         run: |
-          set -euo pipefail
+          set -u
+          set +o pipefail
+          annotate() {
+            # $1 = título; $2 = arquivo de log. Mostra o motivo da falha na aba de anotações do run.
+            tr '\r' '\n' < "$2" > "$2.txt"
+            {
+              grep -n -E 'error:|Error:|FAILED|What went wrong|Could not|not found|Exception|denied' "$2.txt" | head -n 12
+              echo '-----'
+              tail -n 25 "$2.txt"
+            } | cut -c1-260 | sed 's/%/%25/g' | awk -v t="$1" 'BEGIN { printf "::error title=%s::", t } { printf "%s%%0A", $0 } END { print "" }'
+          }
           HOST="${QT_HOST_PATH:-}"
           if [ -z "$HOST" ] || [ ! -d "$HOST/lib/cmake/Qt6" ]; then
             HOST="$(dirname "$QT_ANDROID_DIR")/gcc_64"
@@ -118,10 +147,16 @@ jobs:
           fi
           export QT_HOST_DIR="$HOST"
           export BUILD_DIR="$RUNNER_TEMP/build-android"
+          LOG="$RUNNER_TEMP/build.log"
           cd "$SRC_DIR"
           sh scripts/build-android.sh \
             -DQT_ANDROID_TARGET_SDK_VERSION="$SIGIL_SDK_PLATFORM" \
-            -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION="$SIGIL_BUILD_TOOLS"
+            -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION="$SIGIL_BUILD_TOOLS" 2>&1 | tee "$LOG"
+          RC="${PIPESTATUS[0]}"
+          if [ "$RC" -ne 0 ]; then
+            annotate "Falha no build do APK (rc=$RC)" "$LOG"
+            exit "$RC"
+          fi
 
       - name: Reunir o APK
         shell: bash
