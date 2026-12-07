@@ -1,0 +1,168 @@
+name: Android APK
+
+# Gera o APK debug do Sigil Android (Qt 6.8 + NDK) na nuvem.
+# Como usar: aba Actions > "Android APK" > Run workflow (ou faça um push na branch main).
+# O APK sai de duas formas: artefato do run e pré-release "apk-latest" (download direto).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # necessário só para publicar o pré-release com o APK
+
+env:
+  SIGIL_QT_VERSION: '6.8.3'
+  SIGIL_SDK_PLATFORM: '35'
+  SIGIL_BUILD_TOOLS: '35.0.0'
+  SIGIL_NDK_VERSION: '27.2.12479018'
+
+jobs:
+  apk:
+    name: Compilar APK (debug)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v7
+
+      - name: Localizar o código (descompacta o zip, se necessário)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f CMakeLists.txt ]; then
+            SRC="$GITHUB_WORKSPACE"
+          else
+            ZIP="$(find . -maxdepth 1 -name 'sigil-android-*.zip' -print -quit)"
+            if [ -z "$ZIP" ]; then
+              echo "::error::Não achei CMakeLists.txt nem sigil-android-*.zip na raiz do repositório."
+              exit 1
+            fi
+            mkdir -p _src
+            unzip -q -o "$ZIP" -d _src
+            CM="$(find _src -maxdepth 1 -name CMakeLists.txt -print -quit)"
+            if [ -z "$CM" ]; then
+              CM="$(find _src -maxdepth 2 -name CMakeLists.txt -print -quit)"
+            fi
+            if [ -z "$CM" ]; then
+              echo "::error::O zip não contém CMakeLists.txt."
+              exit 1
+            fi
+            SRC="$GITHUB_WORKSPACE/$(dirname "$CM")"
+          fi
+          echo "SRC_DIR=$SRC" >> "$GITHUB_ENV"
+          echo "Código-fonte em: $SRC"
+
+      - name: JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK e NDK (versões fixas, SDK isolado)
+        shell: bash
+        run: |
+          set -eu
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK"
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ]; then
+            SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          yes | "$SDKM" --sdk_root="$SDK" \
+            "platform-tools" \
+            "platforms;android-$SIGIL_SDK_PLATFORM" \
+            "build-tools;$SIGIL_BUILD_TOOLS" \
+            "ndk;$SIGIL_NDK_VERSION"
+          test -d "$SDK/platforms/android-$SIGIL_SDK_PLATFORM"
+          test -d "$SDK/build-tools/$SIGIL_BUILD_TOOLS"
+          test -d "$SDK/ndk/$SIGIL_NDK_VERSION"
+          {
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_NDK_ROOT=$SDK/ndk/$SIGIL_NDK_VERSION"
+            echo "ANDROID_NDK_HOME=$SDK/ndk/$SIGIL_NDK_VERSION"
+          } >> "$GITHUB_ENV"
+
+      - name: Qt para Android (arm64-v8a) e Qt de host
+        id: qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.SIGIL_QT_VERSION }}
+          target: android
+          arch: android_arm64_v8a
+          cache: true
+
+      - name: Compilar o APK (debug)
+        shell: bash
+        env:
+          QT_ANDROID_DIR: ${{ steps.qt.outputs.qt-root-dir }}
+        run: |
+          set -euo pipefail
+          HOST="${QT_HOST_PATH:-}"
+          if [ -z "$HOST" ] || [ ! -d "$HOST/lib/cmake/Qt6" ]; then
+            HOST="$(dirname "$QT_ANDROID_DIR")/gcc_64"
+          fi
+          if [ ! -d "$HOST/lib/cmake/Qt6" ]; then
+            echo "::error::Qt de host não encontrado em $HOST"
+            ls -la "$(dirname "$QT_ANDROID_DIR")"
+            exit 1
+          fi
+          export QT_HOST_DIR="$HOST"
+          export BUILD_DIR="$RUNNER_TEMP/build-android"
+          cd "$SRC_DIR"
+          sh scripts/build-android.sh \
+            -DQT_ANDROID_TARGET_SDK_VERSION="$SIGIL_SDK_PLATFORM" \
+            -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION="$SIGIL_BUILD_TOOLS"
+
+      - name: Reunir o APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find "$RUNNER_TEMP/build-android" -name '*.apk' -path '*outputs/apk*' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "::error::O build terminou sem gerar nenhum APK."
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK" dist/SigilAndroid-debug.apk
+          SHA="$(sha256sum dist/SigilAndroid-debug.apk | cut -d' ' -f1)"
+          SIZE="$(du -h dist/SigilAndroid-debug.apk | cut -f1)"
+          {
+            echo "### APK gerado"
+            echo "- Arquivo: \`SigilAndroid-debug.apk\` ($SIZE)"
+            echo "- SHA-256: \`$SHA\`"
+            echo "- Commit: \`${GITHUB_SHA::7}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar o APK como artefato
+        uses: actions/upload-artifact@v7
+        with:
+          name: sigil-android-apk
+          path: dist/SigilAndroid-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publicar pré-release apk-latest (download direto no celular)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release delete apk-latest --cleanup-tag --yes 2>/dev/null || true
+          gh release create apk-latest dist/SigilAndroid-debug.apk \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "APK de teste (debug)" \
+            --notes "Build automático do commit ${GITHUB_SHA::7}. Assinado com a chave de debug: use só para testes."
+          echo "- Download direto: https://github.com/$GITHUB_REPOSITORY/releases/tag/apk-latest" >> "$GITHUB_STEP_SUMMARY"

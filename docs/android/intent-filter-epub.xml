@@ -1,0 +1,8 @@
+<!-- Para a Fase 5: ao personalizar o AndroidManifest.xml (gerado a partir do template
+     do Qt em Qt Creator > Projects > Build Android APK > Create Templates), adicione
+     este intent-filter dentro da <activity> para abrir .epub de outros apps. -->
+<intent-filter>
+    <action android:name="android.intent.action.VIEW"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:mimeType="application/epub+zip"/>
+</intent-filter>
