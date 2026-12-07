@@ -158,6 +158,21 @@ jobs:
             exit "$RC"
           fi
 
+      - name: Diagnóstico do Gradle (só em caso de falha)
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          B="$RUNNER_TEMP/build-android"
+          {
+            echo "== comando que falhou"; grep -h -A1 'FAILED: ' "$RUNNER_TEMP/build.log.txt" | cut -c1-400 | head -n 4
+            echo "== gradle.properties"; cat "$B/android-build/gradle.properties"
+            echo "== build.gradle 36-50"; sed -n '36,50p' "$B/android-build/build.gradle"
+            echo "== deployment-settings"; grep -h -E '"(ndk|sdk|sdkBuildToolsRevision|android-target-sdk-version|android-min-sdk-version|qml-root-path)"' "$B"/android-*-deployment-settings.json
+            echo "== NDK source.properties"; cat "$ANDROID_NDK_ROOT/source.properties"
+            echo "== build-tools instalados"; ls "$ANDROID_SDK_ROOT/build-tools"
+          } 2>&1 | tr '\r' '\n' | cut -c1-220 | sed 's/%/%25/g' | awk 'BEGIN { printf "::error title=Diagnostico Gradle::" } { printf "%s%%0A", $0 } END { print "" }'
+
       - name: Reunir o APK
         shell: bash
         run: |
