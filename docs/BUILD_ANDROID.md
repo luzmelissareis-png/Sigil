@@ -13,7 +13,8 @@ build-tools 35.0.0, NDK 27.2.12479018, JDK 17.
 2. `sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"`
 3. Exporte `JAVA_HOME` (JDK 17), `ANDROID_SDK_ROOT`, `ANDROID_NDK_ROOT`,
    `QT_ANDROID_DIR` e `QT_HOST_DIR` (ver o cabecalho de `scripts/build-android.sh`).
-4. `sh scripts/build-android.sh -DQT_ANDROID_TARGET_SDK_VERSION=35 -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION=35.0.0`
+4. `sh scripts/build-android.sh` (nao passe `-DQT_ANDROID_SDK_BUILD_TOOLS_REVISION`: no Qt 6.8.3 isso deixa o
+   build-tools vazio e o Gradle falha com "Invalid revision"; o Qt detecta sozinho o instalado)
 5. Instale no aparelho: `adb install -r <apk-debug>`
 
 ## Manifesto

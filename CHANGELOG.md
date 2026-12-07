@@ -7,6 +7,7 @@
 - QML: anchors.fill: true -> parent em Main.qml.
 - Desktop: AndroidFilePicker sem Qt Widgets (variavel SIGIL_TEST_EPUB).
 - scripts/build-android.sh passa a usar qt-cmake e o target apk.
+- Nao passar QT_ANDROID_SDK_BUILD_TOOLS_REVISION no cmake (bug do Qt 6.8.3: build-tools vazio).
 
 ## 0.1.0 — Esqueleto Rota B
 - Projeto Qt6/CMake, nucleo EPUB separado, UI QML inicial, pontes Android.

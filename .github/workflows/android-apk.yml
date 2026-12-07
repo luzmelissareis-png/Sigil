@@ -149,9 +149,9 @@ jobs:
           export BUILD_DIR="$RUNNER_TEMP/build-android"
           LOG="$RUNNER_TEMP/build.log"
           cd "$SRC_DIR"
-          sh scripts/build-android.sh \
-            -DQT_ANDROID_TARGET_SDK_VERSION="$SIGIL_SDK_PLATFORM" \
-            -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION="$SIGIL_BUILD_TOOLS" 2>&1 | tee "$LOG"
+          # Não passe -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION: no Qt 6.8.3 isso deixa o valor vazio
+          # (o Qt detecta sozinho o build-tools instalado).
+          sh scripts/build-android.sh 2>&1 | tee "$LOG"
           RC="${PIPESTATUS[0]}"
           if [ "$RC" -ne 0 ]; then
             annotate "Falha no build do APK (rc=$RC)" "$LOG"
